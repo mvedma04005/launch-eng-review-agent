@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePolicy } from '../policy/load.ts';
+import { parsePolicy, policyFor } from '../policy/load.ts';
 import { parseUnifiedDiff } from '../evidence/diff.ts';
 import { decideVerdict, markLate, renderReview } from './render.ts';
 import type { Finding, PullMeta } from '../types.ts';
@@ -208,4 +208,24 @@ test('a finding under an advisory rule is shown but never blocks or holds the ap
   assert.equal(out.event, 'APPROVE');
   assert.match(out.comments[0]!.body, /Advisory, does not hold approval · P1 · docs/);
   assert.match(out.brief, /P1 \(advisory\)/);
+});
+
+test('mediumConfidence: comment sends every not-sure review to a person', () => {
+  const strict = parsePolicy('version: 1\nname: s\nverdict: { mode: approve, mediumConfidence: comment }', 's');
+  const base = { summary: 's', reviewedFiles: ['h.py'], lenses: ['correctness'], questions: ['Does the caller retry?'] };
+  assert.equal(decideVerdict(strict, [], 'medium').verdict, 'comment');
+  assert.equal(decideVerdict(strict, [], 'high').verdict, 'approve', 'a sure review still approves');
+  const unsure = renderReview(strict, meta, { ...base, confidence: 'medium', findings: [] }, anchors, new Map());
+  assert.equal(unsure.event, 'COMMENT');
+  assert.equal(unsure.notApproved?.title, 'Not approved: Falcon is not sure (medium confidence)');
+  assert.equal(unsure.notApproved?.needsPerson, true);
+});
+
+test('outsiders.verdict.advisoryRules: [] makes a docs finding stop an outsider\'s PR, not a member\'s', () => {
+  const pack = parsePolicy('version: 1\nname: p\nverdict: { mode: approve, holdOn: [], advisoryRules: [docs, evidence] }\nteam: { members: [ann] }\noutsiders: { verdict: { holdOn: [medium, low], advisoryRules: [] } }\nrules:\n  - { id: docs, title: D, severity: high, guidance: g }\n  - { id: evidence, title: E, severity: low, guidance: g }\n', 'p');
+  const docs = f({ ruleId: 'docs' });
+  const shot = f({ ruleId: 'evidence', severity: 'low', blocking: false });
+  assert.equal(decideVerdict(policyFor(pack, 'ann'), [docs, shot]).verdict, 'approve', 'advisory for a member');
+  assert.equal(decideVerdict(policyFor(pack, 'zed'), [docs]).verdict, 'request_changes', 'missing docs block an outsider');
+  assert.equal(decideVerdict(policyFor(pack, 'zed'), [shot]).verdict, 'comment', 'a missing screenshot holds an outsider');
 });

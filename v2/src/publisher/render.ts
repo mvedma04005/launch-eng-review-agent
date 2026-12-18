@@ -49,6 +49,8 @@ export function decideVerdict(policy: PolicyPack, findings: Finding[], confidenc
   if (override && blocking.length) return { verdict: 'comment', blocking: [], overridden: true };
   // An incomplete review (files not read, findings it could not verify) may comment, never decide.
   if (confidence === 'low') return { verdict: 'comment', blocking, overridden: false };
+  // A pack can send every not-sure review to a person: medium confidence then never approves.
+  if (confidence === 'medium' && policy.verdict.mediumConfidence === 'comment') return { verdict: 'comment', blocking, overridden: false };
   // A reviewer that is not sure may not block: its blocker goes to a person. With nothing that blocks or holds, it approves.
   if (blocking.length) return { verdict: policy.verdict.mode === 'comment' || confidence === 'medium' ? 'comment' : 'request_changes', blocking, overridden: false };
   // A blocking-severity finding the verifier disputes is a human's call: it neither blocks nor lets the PR be approved.
@@ -78,7 +80,7 @@ export function renderReview(policy: PolicyPack, meta: PullMeta, output: ReviewO
   const headline = verdict === 'approve' ? `Approved${late ? ` — ${plural(late, 'late finding')} open` : ''}`
     : overridden ? `Blocking findings overridden by @${override}`
     : output.confidence === 'low' ? 'Comments only (incomplete review)'
-    : output.confidence === 'medium' && blocking.length ? `Comments only (medium confidence), ${blocking.length} finding${blocking.length === 1 ? '' : 's'} need a decision`
+    : output.confidence === 'medium' && (blocking.length || policy.verdict.mediumConfidence === 'comment') ? `Comments only (medium confidence)${blocking.length ? `, ${blocking.length} finding${blocking.length === 1 ? '' : 's'} need a decision` : ''}`
     : blocking.length ? `Changes requested — ${blocking.length} blocking finding${blocking.length === 1 ? '' : 's'}`
     : disputed > 0 ? `Comments only — ${disputed} blocking finding${disputed === 1 ? '' : 's'} disputed by the verifier; a human decides`
     : held > 0 ? `Comments only — ${held} finding${held === 1 ? '' : 's'} to fix before Falcon approves`
@@ -128,7 +130,7 @@ function whyNotApproved(policy: PolicyPack, output: ReviewOutput, blocking: numb
   const ranks = policy.verdict.holdOn.map((s) => sevLabel[s]).join(' or ');
   const [title, cause, next] =
     output.confidence === 'low' ? ['Falcon did not finish the review', 'Falcon did not finish this review: it did not read every file, or it could not verify a finding, so a person decides.', person]
-    : output.confidence === 'medium' && blocking ? ['Falcon is not sure (medium confidence)', 'Falcon is not sure enough about this change to decide (medium confidence), so a person decides.', person]
+    : output.confidence === 'medium' && (blocking || policy.verdict.mediumConfidence === 'comment') ? ['Falcon is not sure (medium confidence)', 'Falcon is not sure enough about this change to decide (medium confidence), so a person decides.', person]
     : blocking ? [`${plural(blocking, 'blocking finding')}`, `${plural(blocking, 'blocking finding')} ${blocking === 1 ? 'is' : 'are'} open.`, fix(blocking)]
     // Blocking severity, but not a confirmed blocker: the checker disputes it, or the reviewer did not mark it blocking.
     : unsettled ? [`${plural(unsettled, 'serious finding')} not confirmed; a person decides`, `${plural(unsettled, 'finding')} of blocking severity ${unsettled === 1 ? 'is' : 'are'} open but not confirmed as a blocker, so a person decides.`, person]

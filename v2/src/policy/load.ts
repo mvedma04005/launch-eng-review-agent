@@ -39,14 +39,17 @@ export function mergePolicies(base: PolicyPack, overlay: PolicyPack): PolicyPack
   const rules = new Map<string, Rule>(base.rules.map((r) => [r.id, r]));
   for (const rule of overlay.rules) rules.set(rule.id, rule);
   const mode = MODE_RANK[overlay.verdict.mode] <= MODE_RANK[base.verdict.maxMode] ? overlay.verdict.mode : base.verdict.maxMode;
+  // An overlay cannot quiet an engine rule (secrets, authorization): it may make only its own rules advisory.
+  const advisory = (ids: string[]) => [...base.verdict.advisoryRules, ...ids.filter((id) => !base.rules.some((r) => r.id === id))];
+  const outsiderAdvisory = overlay.outsiders.verdict.advisoryRules;
   return PolicyPackSchema.parse({
     ...base,
     ...overlay,
     name: `${base.name}+${overlay.name}`,
     scope: { include: overlay.scope.include, exclude: [...base.scope.exclude, ...overlay.scope.exclude] },
     verdict: { ...base.verdict, ...overlay.verdict, mode, maxMode: base.verdict.maxMode, commentOnly: [...base.verdict.commentOnly, ...overlay.verdict.commentOnly],
-      // An overlay cannot quiet an engine rule (secrets, authorization): it may make only its own rules advisory.
-      advisoryRules: [...base.verdict.advisoryRules, ...overlay.verdict.advisoryRules.filter((id) => !base.rules.some((r) => r.id === id))] },
+      advisoryRules: advisory(overlay.verdict.advisoryRules) },
+    outsiders: { ...overlay.outsiders, verdict: { ...overlay.outsiders.verdict, ...(outsiderAdvisory ? { advisoryRules: advisory(outsiderAdvisory) } : {}) } },
     lenses: overlay.lenses.length ? overlay.lenses : base.lenses,
     budgets: { ...base.budgets, ...overlay.budgets },
     context: {
@@ -63,6 +66,14 @@ export function mergePolicies(base: PolicyPack, overlay: PolicyPack): PolicyPack
 export function isTeamMember(policy: PolicyPack, login: string): boolean {
   const l = login.toLowerCase();
   return policy.team.members.some((m) => m.toLowerCase() === l);
+}
+
+/** The pack as it applies to this author: someone outside the team gets the outsider verdict settings in place of the pack's own. */
+export function policyFor(policy: PolicyPack, author: string): PolicyPack {
+  if (isTeamMember(policy, author)) return policy;
+  const o = policy.outsiders.verdict;
+  const v = policy.verdict;
+  return { ...policy, verdict: { ...v, holdOn: o.holdOn ?? v.holdOn, advisoryRules: o.advisoryRules ?? v.advisoryRules, mediumConfidence: o.mediumConfidence ?? v.mediumConfidence } };
 }
 
 export function overrideBy(policy: PolicyPack, author: string, approvers: string[]): string | null {
