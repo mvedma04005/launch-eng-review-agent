@@ -2,6 +2,8 @@ import { z } from 'zod/v4';
 
 const severity = z.enum(['critical', 'high', 'medium', 'low', 'info']);
 const glob = z.string().min(1);
+/** What a medium-confidence review does when nothing blocks or holds: approve, or comment so a person decides. */
+const mediumConfidence = z.enum(['approve', 'comment']);
 /** A GitHub login; a leading @ is dropped. */
 const login = z.string().trim().transform((s) => s.replace(/^@/, '')).pipe(z.string().min(1));
 
@@ -41,6 +43,7 @@ export const PolicyPackSchema = z.object({
     commentOnly: z.array(glob).default([]),
     /** Rule ids whose findings never block or hold: Falcon shows them and the author fixes forward. A repository pack may name only its own rules, never one from the engine pack. */
     advisoryRules: z.array(z.string()).default([]),
+    mediumConfidence: mediumConfidence.default('approve'),
     checkRun: z.boolean().default(true),
     /** Blocking findings must pass the verifier before they can block. */
     verifyBlocking: z.boolean().default(true),
@@ -85,6 +88,12 @@ export const PolicyPackSchema = z.object({
     /** Ask outside contributors to explain the problem and plan in the PR description. */
     requirePlan: z.boolean().default(false),
     planHeadings: z.array(z.string().min(1)).default(['Problem', 'Plan']),
+    /** Verdict settings that replace the pack's own for a PR whose author is not in `team.members`, for example a stricter holdOn. */
+    verdict: z.object({
+      holdOn: z.array(severity).optional(),
+      advisoryRules: z.array(z.string()).optional(),
+      mediumConfidence: mediumConfidence.optional(),
+    }).default({}),
   }).prefault({}),
   feedback: z.object({
     learn: z.boolean().default(true),

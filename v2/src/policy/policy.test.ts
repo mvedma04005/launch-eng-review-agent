@@ -134,3 +134,13 @@ test('advisory rules never block, and a repository cannot make an engine rule ad
   const { kept } = applyPolicy(merged, [finding({ id: '1', ruleId: 'docs' }), finding({ id: '2', ruleId: 'secrets' }), finding({ id: '3' })]);
   assert.deepEqual(kept.map((f) => [f.id, f.blocking]), [['1', false], ['2', true], ['3', true]]);
 });
+
+test('outsiders.verdict parses, and an overlay cannot quiet an engine rule for outsiders either', () => {
+  const d = parsePolicy('version: 1\nname: d', 'd');
+  assert.equal(d.verdict.mediumConfidence, 'approve');
+  assert.deepEqual(d.outsiders.verdict, {});
+  const base = parsePolicy('version: 1\nname: base\nverdict: { maxMode: approve }\nrules:\n  - { id: secrets, title: S, severity: critical, guidance: g }\n', 'base');
+  const over = parsePolicy('version: 1\nname: repo\noutsiders: { verdict: { holdOn: [medium, low], advisoryRules: [secrets, own], mediumConfidence: comment } }\nrules:\n  - { id: own, title: O, severity: low, guidance: g }\n', 'repo');
+  const m = mergePolicies(base, over);
+  assert.deepEqual(m.outsiders.verdict, { holdOn: ['medium', 'low'], advisoryRules: ['own'], mediumConfidence: 'comment' });
+});

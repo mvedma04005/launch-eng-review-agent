@@ -10,7 +10,7 @@ import type { Logger } from './log.ts';
 import { metrics } from './metrics.ts';
 import { governedBy, isGateFile } from './policy/gate.ts';
 import { minimatch } from './policy/glob.ts';
-import { applyPolicy, inScope, isTeamMember, loadPolicyFile, mergePolicies, overrideBy, parsePolicy } from './policy/load.ts';
+import { applyPolicy, inScope, isTeamMember, loadPolicyFile, mergePolicies, overrideBy, parsePolicy, policyFor } from './policy/load.ts';
 import { missingPlanSections } from './policy/plan.ts';
 import { sameLogin } from './policy/rotation.ts';
 import type { PolicyPack } from './policy/schema.ts';
@@ -185,8 +185,10 @@ export async function processJob(ctx: WorkerContext, job: Job, owner: string): P
     const loaded = await loadPolicyFor(ctx, job.repo, trustedRead);
     // The first changed path the pack keeps for a person (verdict.commentOnly), for example infrastructure.
     const humanPath = anchors.files.flatMap((f) => [f.path, f.oldPath]).find((p) => p && loaded.verdict.commentOnly.some((g) => minimatch(p, g))) ?? null;
+    // An author outside the team is held to the pack's outsider verdict settings, for example a stricter holdOn.
+    const judged = policyFor(loaded, meta.author);
     // A PR that edits the policy pack, CODEOWNERS or such a path is a human's call: comment only, whatever the mode.
-    const policy: PolicyPack = gateFile || humanPath ? { ...loaded, verdict: { ...loaded.verdict, mode: 'comment' } } : loaded;
+    const policy: PolicyPack = gateFile || humanPath ? { ...judged, verdict: { ...judged.verdict, mode: 'comment' } } : judged;
     checksEnabled = policy.verdict.checkRun;
     const override = overrideBy(policy, meta.author, await github.approvers(job.repo, job.number, job.headSha));
     if (!override && policy.outsiders.requirePlan && !isTeamMember(policy, meta.author)) {

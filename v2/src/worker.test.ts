@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { systemPrompt } from './reviewer/prompt.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -854,4 +855,23 @@ test('rotation: a failed publication asks nobody, and the retry asks once and me
   assert.equal(second.status, 'published');
   assert.deepEqual(github.requested, ['lee']);
   assert.ok(told.at(-1)?.summary?.endsWith('Review requested from <users/111>.'), 'the replay keeps the Chat ID');
+});
+
+/** A pack that is light for team members and strict for everyone else. */
+const splitPack = (members: string) => `version: 1\nname: repo\nverdict: { mode: approve, holdOn: [] }\nteam: { members: [${members}] }\noutsiders: { verdict: { holdOn: [medium, low], mediumConfidence: comment } }\n`;
+async function splitRun(members: string, out: Parameters<typeof scriptedReviewer>[0], seen: Seen = {}) {
+  const f = approveFixture(splitPack(members));
+  const github = new FakeGitHub(meta(f.origin, f.headSha, f.baseSha));
+  await runJob(f, github, scriptedReviewer(out, seen));
+  return github.posted.at(-1)?.event;
+}
+
+test('outsiders get the pack\'s stricter verdict; team members keep the lighter one', async () => {
+  assert.equal(await splitRun('ann', { severities: ['medium'] }), 'APPROVE', 'a member is approved over a P2');
+  assert.equal(await splitRun('lee', { severities: ['medium'] }), 'COMMENT', 'an outsider is held by the P2');
+  assert.equal(await splitRun('ann', { confidence: 'medium' }), 'APPROVE', 'a member is approved when Falcon is not sure');
+  assert.equal(await splitRun('lee', { confidence: 'medium' }), 'COMMENT', 'a not-sure review of an outsider goes to a person');
+  const seen: Seen = {};
+  await splitRun('lee', {}, seen);
+  assert.match(systemPrompt(seen.policy!, []), /publishes a medium-confidence review as comments only/, 'the reviewer is told what not sure means for this author');
 });
